@@ -1,0 +1,15 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.git/
+.agents/
+.codex/
+data/attachments/
+*.db
+*.sqlite
+*.sqlite3
+nohup.out

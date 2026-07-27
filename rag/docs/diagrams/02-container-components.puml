@@ -1,0 +1,126 @@
+@startuml
+!pragma layout smetana
+title HKNU Notice RAG - Container / Component View
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Pretendard
+
+package "src.api" {
+  [admin.py\n/admin/*\n/admin/ui] as AdminApi
+  [notices.py\n/notices/*\n/notice/*] as NoticesApi
+  [files.py\n/files /view /artifacts] as FilesApi
+  [search.py\n/search] as SearchApi
+}
+
+package "src.crawler_orchestrator" {
+  [run_crawl] as RunCrawl
+  [run_extract_type] as RunExtract
+  [run_embed_type] as RunEmbed
+  [run_build_artifacts] as RunArtifacts
+  [JobState] as JobState
+}
+
+package "src.hknu" {
+  [boards.py] as Boards
+  [crawler.py\nHKNUCrawler] as Crawler
+  [normalizer.py] as Normalizer
+}
+
+package "src.parsers" {
+  [base.py\nget_parser] as ParserBase
+  [pdf_opendataloader.py] as PdfParser
+  [hwp_parser.py\nhwp5txt/hwp5html] as HwpParser
+  [xlsx_parser.py] as XlsxParser
+  [docx_parser.py] as DocxParser
+  [pptx_parser.py] as PptxParser
+  [zip_parser.py\nrecursive parse] as ZipParser
+  [text_parser.py] as TextParser
+  [image_ocr.py\nunsupported] as ImageParser
+}
+
+package "src.artifacts" {
+  [generator.py\npreview.html/content.txt] as ArtifactGen
+}
+
+package "src.chunking" {
+  [chunker.py\nParsedElement -> Chunk] as Chunker
+}
+
+package "src.embeddings" {
+  [service.py\npending chunks] as EmbeddingService
+  [llama_cpp_client.py] as LlamaClient
+}
+
+package "src.search" {
+  [hybrid_search.py] as Hybrid
+  [vector_search.py] as Vector
+  [keyword_search.py] as Keyword
+}
+
+package "src.repositories" {
+  [notices.py] as NoticeRepo
+  [attachments.py] as AttachmentRepo
+  [elements.py] as ElementRepo
+  [chunks.py] as ChunkRepo
+  [artifacts.py] as ArtifactRepo
+}
+
+[database.py\nasyncpg + schema] as Database
+[storage/local_storage.py] as LocalStorage
+[config.py\nSettings] as Config
+
+AdminApi --> RunCrawl
+AdminApi --> RunExtract
+AdminApi --> RunEmbed
+AdminApi --> RunArtifacts
+AdminApi --> JobState
+AdminApi --> Database : stats query
+
+RunCrawl --> Crawler
+RunCrawl --> Boards
+RunCrawl --> LocalStorage
+RunCrawl --> NoticeRepo
+RunCrawl --> AttachmentRepo
+RunCrawl --> Chunker
+RunCrawl --> ChunkRepo
+
+RunExtract --> ParserBase
+ParserBase --> PdfParser
+ParserBase --> HwpParser
+ParserBase --> XlsxParser
+ParserBase --> DocxParser
+ParserBase --> PptxParser
+ParserBase --> ZipParser
+ParserBase --> TextParser
+ParserBase --> ImageParser
+RunExtract --> ElementRepo
+RunExtract --> Chunker
+RunExtract --> ArtifactGen
+RunExtract --> AttachmentRepo
+
+RunEmbed --> EmbeddingService
+EmbeddingService --> ChunkRepo
+EmbeddingService --> LlamaClient
+
+SearchApi --> Hybrid
+Hybrid --> Vector
+Hybrid --> Keyword
+Hybrid --> EmbeddingService
+
+NoticesApi --> NoticeRepo
+NoticesApi --> AttachmentRepo
+NoticesApi --> ChunkRepo
+NoticesApi --> ArtifactRepo
+FilesApi --> AttachmentRepo
+FilesApi --> ArtifactRepo
+
+NoticeRepo --> Database
+AttachmentRepo --> Database
+ElementRepo --> Database
+ChunkRepo --> Database
+ArtifactRepo --> Database
+ArtifactGen --> ArtifactRepo
+LocalStorage --> Config
+
+@enduml

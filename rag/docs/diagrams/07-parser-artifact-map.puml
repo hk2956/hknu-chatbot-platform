@@ -1,0 +1,49 @@
+@startuml
+!pragma layout smetana
+title HKNU Notice RAG - Parser and Preview Artifact Map
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Pretendard
+
+rectangle "Attachment File" as File
+component "get_parser(file_ext)" as Router
+component "ParsedElement[]" as Elements
+component "Chunker" as Chunker
+component "Artifact Generator" as Artifact
+database "document_elements\nnotice_chunks\nattachment_artifacts" as DB
+folder "data/artifacts/{attachment_id}" as ArtFS
+
+File --> Router
+Router --> [PDF\nOpenDataLoader fallback pypdf]
+Router --> [HWP\nhwp5txt + hwp5html\nimages inline as base64]
+Router --> [HWPX\nzip xml text]
+Router --> [XLS/XLSX\nsheet table rows]
+Router --> [DOC/DOCX\nparagraphs + tables]
+Router --> [PPT/PPTX\nslides + tables]
+Router --> [ZIP\nrecursive parse readable entries]
+Router --> [Text/CSV/HTML/XML/JSON]
+Router --> [Image\nunsupported for now]
+
+[PDF\nOpenDataLoader fallback pypdf] --> Elements
+[HWP\nhwp5txt + hwp5html\nimages inline as base64] --> Elements
+[HWPX\nzip xml text] --> Elements
+[XLS/XLSX\nsheet table rows] --> Elements
+[DOC/DOCX\nparagraphs + tables] --> Elements
+[PPT/PPTX\nslides + tables] --> Elements
+[ZIP\nrecursive parse readable entries] --> Elements
+[Text/CSV/HTML/XML/JSON] --> Elements
+
+Elements --> DB : document_elements
+Elements --> Chunker
+Chunker --> DB : notice_chunks
+Elements --> Artifact
+Artifact --> ArtFS : preview.html\ncontent.txt
+Artifact --> DB : artifact metadata\nstorage_path
+
+note right of Artifact
+HTML preview content is file-first.
+DB content can be NULL for large HTML.
+end note
+
+@enduml

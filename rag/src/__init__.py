@@ -1,0 +1,1 @@
+"""HKNU notice RAG server."""

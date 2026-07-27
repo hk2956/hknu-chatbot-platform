@@ -1,0 +1,6 @@
+# Generated snapshots are committed byte-for-byte and are not source-formatted.
+api/dist/** -whitespace
+database/**/*.sql -whitespace
+
+# Kept only as a historical reference.
+api/LEGACY_rag_graph.py -whitespace

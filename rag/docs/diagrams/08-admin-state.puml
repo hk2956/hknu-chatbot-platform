@@ -1,0 +1,44 @@
+@startuml
+!pragma layout smetana
+title HKNU Notice RAG - Admin Job State
+
+skinparam shadowing false
+skinparam defaultFontName Pretendard
+
+[*] --> Idle
+
+Idle --> CrawlRunning : POST /admin/crawl
+Idle --> ExtractRunning : POST /admin/extract/{type}
+Idle --> EmbedRunning : POST /admin/embed/{type}\nPOST /admin/reembed-all
+Idle --> ArtifactRunning : POST /admin/artifacts/{type}
+
+CrawlRunning : JobState.name = crawl
+CrawlRunning : done / total = boards
+CrawlRunning --> Idle : done/error
+CrawlRunning --> StopRequested : POST /admin/stop
+
+ExtractRunning : JobState.name = extract_{type}
+ExtractRunning : done / total = attachments
+ExtractRunning --> Idle : done/error
+ExtractRunning --> StopRequested : POST /admin/stop
+
+EmbedRunning : JobState.name = embed_{type|all}
+EmbedRunning : target = pending + failed only
+EmbedRunning : done = successfully embedded chunks
+EmbedRunning --> Idle : done/error
+EmbedRunning --> StopRequested : POST /admin/stop
+
+ArtifactRunning : JobState.name = artifacts_{type}
+ArtifactRunning : done / total = parsed attachments
+ArtifactRunning --> Idle : done/error
+ArtifactRunning --> StopRequested : POST /admin/stop
+
+StopRequested --> Idle : current loop exits
+
+note right of EmbedRunning
+"Embed all" does not re-embed done chunks.
+It resets failed chunks to pending,
+then embeds pending chunks.
+end note
+
+@enduml

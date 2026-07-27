@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>경로 안내</title>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@500;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --navy: rgb(12, 50, 116);
+            --teal: rgb(0, 167, 158);
+            --map-bg: rgb(230, 240, 255);
+            --navy-mid: rgba(12, 50, 116, 0.88);
+            --teal-glow: rgba(0, 167, 158, 0.18);
+            --teal-dim: rgba(0, 167, 158, 0.4);
+            --teal-bright: rgb(0, 210, 200);
+            --text-dim: #8ca0c0;
+            --text-light: #ccd8ee;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        html, body {
+            width: 100%; height: 100%;
+            overflow: hidden;
+            background: var(--map-bg);
+        }
+
+        canvas {
+            position: fixed; inset: 0;
+            display: block; width: 100%; height: 100%;
+            z-index: 1;
+        }
+
+        /* 상단 경로 배지 */
+        #route-badge {
+            position: fixed;
+            top: 18px; left: 50%; transform: translateX(-50%);
+            display: flex; align-items: center; gap: 10px;
+            background: var(--navy-mid);
+            border: 1px solid rgba(0, 167, 158, 0.35);
+            border-radius: 100px; padding: 9px 22px;
+            font-family: 'Noto Sans KR', sans-serif;
+            font-size: 13px; font-weight: 700;
+            color: var(--text-light);
+            backdrop-filter: blur(12px);
+            opacity: 0; transition: opacity .4s;
+            white-space: nowrap; pointer-events: none;
+            z-index: 10;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3),
+                        0 0 0 1px rgba(0, 167, 158, 0.1);
+        }
+        #route-badge.show { opacity: 1; }
+
+        .badge-from { color: var(--text-light); font-weight: 700; }
+        .badge-to   { color: var(--teal-bright); font-weight: 700; }
+        .badge-sep  { color: var(--teal); font-size: 10px; }
+
+        .badge-time {
+            margin-left: 4px;
+            font-size: 11px; font-family: monospace;
+            color: var(--teal-bright);
+            background: rgba(0, 167, 158, 0.12);
+            border: 1px solid rgba(0, 167, 158, 0.3);
+            border-radius: 20px; padding: 2px 10px;
+        }
+
+        /* 도착 팝업 */
+        #arrive-popup {
+            position: fixed;
+            left: 50%; transform: translateX(-50%) translateY(10px);
+            bottom: 40px;
+            background: var(--navy-mid);
+            border: 1px solid var(--teal);
+            border-radius: 12px; padding: 12px 28px;
+            font-family: 'Noto Sans KR', sans-serif;
+            font-size: 14px; font-weight: 700;
+            color: var(--teal-bright);
+            pointer-events: none; opacity: 0;
+            transition: opacity .4s, transform .4s;
+            white-space: nowrap; z-index: 10;
+            box-shadow: 0 4px 24px rgba(0, 167, 158, 0.25);
+        }
+        #arrive-popup.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+
+        /* 에러 */
+        #error-msg {
+            position: fixed; top: 50%; left: 50%;
+            transform: translate(-50%,-50%);
+            color: #f05a4a;
+            font-family: 'Noto Sans KR', sans-serif; font-size: 14px;
+            display: none; z-index: 10;
+        }
+    </style>
+</head>
+
+<body>
+    <canvas id="c"></canvas>
+
+    <div id="route-badge">
+        <span class="badge-from" id="b-from"></span>
+        <span class="badge-sep">▶</span>
+        <span class="badge-to"   id="b-to"></span>
+        <span class="badge-time" id="b-time"></span>
+    </div>
+
+    <div id="arrive-popup">도착했어요!</div>
+    <div id="error-msg"></div>
+
+    <script>
+        // ── 경로 API 호출 ────────────────────────────────────────
+        async function fetchRoute(fromId, toId) {
+            const res = await fetch(`/api/map/route?from_id=${fromId}&to_id=${toId}`);
+            if (!res.ok) throw new Error('경로를 불러올 수 없습니다.');
+            const data = await res.json();
+
+            const SCALE_M_PER_PX = 0.45;
+            const WALK_SPEED_MS  = 1.4;
+            const walkSec = Math.max(1, Math.round(data.distance * SCALE_M_PER_PX / WALK_SPEED_MS));
+
+            return {
+                from_name: data.from_name,
+                to_name: data.to_name,
+                walkSec,
+                totalLen: data.distance,
+                steps: data.steps.map(s => ({
+                    node_id: s.id,
+                    x: s.x,
+                    y: s.y,
+                    name: s.type === 'building' ? s.name : null,
+                })),
+            };
+        }
+
+        // ── 뷰포트 ───────────────────────────────────────────────
+        const MAP_W = 1200, MAP_H = 900;
+        let vpScale = 1, vpOffX = 0, vpOffY = 0;
+
+        function buildViewport(steps, screenW, screenH) {
+            vpScale = Math.min(screenW / MAP_W, screenH / MAP_H);
+            vpOffX  = (screenW - MAP_W * vpScale) / 2;
+            vpOffY  = (screenH - MAP_H * vpScale) / 2;
+        }
+
+        function toScreen(x, y) { return [x * vpScale + vpOffX, y * vpScale + vpOffY]; }
+
+        // ── 캔버스 ──────────────────────────────────────────────
+        const canvas = document.getElementById('c');
+        const ctx = canvas.getContext('2d');
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            if (route) {
+                buildViewport(route.steps, canvas.width, canvas.height);
+                drawFrame(charX, charY, passedIdx);
+                placeChar(charX, charY);
+            }
+        }
+        window.addEventListener('resize', resize);
+
+        // ── 둥근 사각형 헬퍼 ──────────────────────────────────
+        function roundRect(ctx, x, y, w, h, r) {
+            ctx.beginPath();
+            ctx.moveTo(x+r, y); ctx.lineTo(x+w-r, y);
+            ctx.quadraticCurveTo(x+w, y, x+w, y+r);
+            ctx.lineTo(x+w, y+h-r);
+            ctx.quadraticCurveTo(x+w, y+h, x+w-r, y+h);
+            ctx.lineTo(x+r, y+h);
+            ctx.quadraticCurveTo(x, y+h, x, y+h-r);
+            ctx.lineTo(x, y+r);
+            ctx.quadraticCurveTo(x, y, x+r, y);
+            ctx.closePath();
+        }
+
+        // ── 그리기 ──────────────────────────────────────────────
+        let route = null;
+
+        function drawFrame(cx, cy, passedIdx) {
+            const w = canvas.width, h = canvas.height;
+            ctx.clearRect(0, 0, w, h);
+            if (!route) return;
+
+            // 배경 이미지
+            if (bgLoaded) {
+                const [imgX, imgY] = toScreen(IMG_DATA_X, IMG_DATA_Y);
+                ctx.globalAlpha = 0.92;
+                ctx.drawImage(bgImg, imgX, imgY, IMG_DATA_W * vpScale, IMG_DATA_H * vpScale);
+                ctx.globalAlpha = 1.0;
+            }
+
+            // 전체 경로 (흐린 점선)
+            ctx.beginPath();
+            route.steps.forEach((s, i) => {
+                const [sx, sy] = toScreen(s.x, s.y);
+                i === 0 ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy);
+            });
+            ctx.strokeStyle = 'rgba(0, 167, 158, 0.15)';
+            ctx.lineWidth = 2.5; ctx.setLineDash([6, 7]); ctx.stroke(); ctx.setLineDash([]);
+
+            // 지나온 경로
+            const passedSteps = route.steps.slice(0, passedIdx + 1);
+            if (passedSteps.length > 1) {
+                ctx.beginPath();
+                passedSteps.forEach((s, i) => {
+                    const [sx, sy] = toScreen(s.x, s.y);
+                    i === 0 ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy);
+                });
+                const [ccx, ccy] = toScreen(cx, cy); ctx.lineTo(ccx, ccy);
+                ctx.strokeStyle = 'rgba(0, 167, 158, 0.85)';
+                ctx.lineWidth = 3; ctx.stroke();
+            }
+
+            // 노드
+            route.steps.forEach((s, i) => {
+                const [sx, sy] = toScreen(s.x, s.y);
+                const isB = !!s.name, passed = i <= passedIdx;
+                const isEnd = i === 0 || i === route.steps.length - 1;
+                const r = isB ? (isEnd ? 9 : 6) : 3;
+
+                if (isEnd) {
+                    ctx.beginPath(); ctx.arc(sx, sy, r + 7, 0, Math.PI * 2);
+                    ctx.fillStyle = passed
+                        ? 'rgba(0, 167, 158, 0.12)'
+                        : 'rgba(12, 50, 116, 0.15)';
+                    ctx.fill();
+                }
+
+                ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2);
+                ctx.fillStyle = passed
+                    ? (isB ? 'rgb(0, 167, 158)' : 'rgba(0, 167, 158, 0.5)')
+                    : (isB ? 'rgba(204, 216, 238, 0.5)' : 'rgba(255,255,255,0.15)');
+                ctx.fill();
+
+                // 건물 라벨
+                if (isB && (isEnd || passed)) {
+                    ctx.font = 'bold 12px Noto Sans KR,sans-serif';
+                    const tw = ctx.measureText(s.name).width;
+                    const lx = sx - tw/2 - 5, ly = sy - r - 21;
+                    ctx.fillStyle = passed
+                        ? 'rgba(12, 50, 116, 0.9)'
+                        : 'rgba(6, 18, 42, 0.85)';
+                    roundRect(ctx, lx, ly, tw+10, 16, 4);
+                    ctx.fill();
+                    ctx.strokeStyle = passed
+                        ? 'rgba(0, 167, 158, 0.4)'
+                        : 'rgba(255,255,255,0.1)';
+                    ctx.lineWidth = 1;
+                    roundRect(ctx, lx, ly, tw+10, 16, 4);
+                    ctx.stroke();
+
+                    ctx.fillStyle = passed ? 'rgb(0, 200, 190)' : '#c8cedd';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(s.name, sx, sy - r - 8);
+                }
+            });
+        }
+
+        // ── 스프라이트 설정 ────────────────────────────────────
+        const SPRITE_CONFIG = {
+            walk: {
+                src: '/map/static/walk.png',
+                frames: 5,
+                frameWidth: 166,
+                frameHeight: 275,
+                fps: 8,
+            },
+            think: {
+                src: '/map/static/think.png',
+                frames: 6,
+                frameWidth: 166,
+                frameHeight: 275,
+                fps: 8,
+            },
+            jump: {
+                src: '/map/static/jump.png',
+                frames: 3,
+                frameWidth: 166,
+                frameHeight: 275,
+                fps: 8,
+            },
+        };
+        const CHAR_DISPLAY_W = 60;
+        const CHAR_DISPLAY_H = 99;
+
+        // ── 스프라이트 이미지 로드 ───────────────────────────────
+        const spriteImgs = {};
+        let spriteLoadedCount = 0;
+        const SPRITE_TOTAL = Object.keys(SPRITE_CONFIG).length;
+
+        function loadSprites(onAllLoaded) {
+            Object.entries(SPRITE_CONFIG).forEach(([key, cfg]) => {
+                const img = new Image();
+                img.onload  = () => { spriteLoadedCount++; if(spriteLoadedCount >= SPRITE_TOTAL) onAllLoaded(); };
+                img.onerror = () => {
+                    spriteImgs[key] = spriteImgs['walk'] || null;
+                    spriteLoadedCount++;
+                    if(spriteLoadedCount >= SPRITE_TOTAL) onAllLoaded();
+                };
+                img.src = cfg.src;
+                spriteImgs[key] = img;
+            });
+        }
+
+        // ── 캐릭터 상태 ─────────────────────────────────────────
+        let charState  = 'think';
+        let charFrame  = 0;
+        let charFrameT = 0;
+        let charFacingLeft = false;
+
+        function updateSprite(state) {
+            if (charState === state) return;
+            charState  = state;
+            charFrame  = 0;
+            charFrameT = 0;
+        }
+
+        function isSpriteReady(key) {
+            const img = spriteImgs[key];
+            return img && img.complete && img.naturalWidth > 0;
+        }
+
+        function resolveSprite(state) {
+            if (isSpriteReady(state)) {
+                return { img: spriteImgs[state], cfg: SPRITE_CONFIG[state] };
+            }
+            return { img: spriteImgs['walk'], cfg: SPRITE_CONFIG['walk'] };
+        }
+
+        function tickSprite(dt) {
+            const { cfg } = resolveSprite(charState);
+            const msPerFrame = 1000 / cfg.fps;
+            charFrameT += dt;
+            while (charFrameT >= msPerFrame) {
+                charFrameT -= msPerFrame;
+                charFrame = (charFrame + 1) % cfg.frames;
+            }
+        }
+
+        function drawChar(wx, wy) {
+            const [sx, sy] = toScreen(wx, wy);
+            const { img, cfg } = resolveSprite(charState);
+            if (!img || !img.complete || !img.naturalWidth) return;
+
+            const frame = charFrame;
+
+            ctx.save();
+            if (charFacingLeft) {
+                ctx.translate(sx, sy);
+                ctx.scale(-1, 1);
+                ctx.drawImage(
+                    img,
+                    frame * cfg.frameWidth, 0, cfg.frameWidth, cfg.frameHeight,
+                    -CHAR_DISPLAY_W / 2, -CHAR_DISPLAY_H, CHAR_DISPLAY_W, CHAR_DISPLAY_H
+                );
+            } else {
+                ctx.drawImage(
+                    img,
+                    frame * cfg.frameWidth, 0, cfg.frameWidth, cfg.frameHeight,
+                    sx - CHAR_DISPLAY_W / 2, sy - CHAR_DISPLAY_H, CHAR_DISPLAY_W, CHAR_DISPLAY_H
+                );
+            }
+            ctx.restore();
+        }
+
+        const arrivePopup = document.getElementById('arrive-popup');
+        let charX = 0, charY = 0, passedIdx = 0, segIdx = 0, segT = 0, rafId = null, lastTs = null;
+
+        const WALK_DURATION_MS = 3000;
+
+        function placeChar(wx, wy) { /* 캔버스 렌더링으로 대체 */ }
+
+        function animate(ts) {
+            if (!lastTs) lastTs = ts;
+            const dt = Math.min(ts - lastTs, 80); lastTs = ts;
+
+            tickSprite(dt);
+
+            const n = route.steps.length;
+            if (segIdx >= n - 1) return;
+
+            const sA = route.steps[segIdx], sB = route.steps[segIdx + 1];
+            const segLen = Math.hypot(sA.x - sB.x, sA.y - sB.y) || 1;
+            const segDuration = WALK_DURATION_MS * (segLen / route.totalLen);
+            segT += dt / segDuration;
+
+            if (segT >= 1) {
+                segT = 0; segIdx++;
+                charX = route.steps[segIdx].x; charY = route.steps[segIdx].y;
+                passedIdx = segIdx;
+                const nextX = route.steps[Math.min(segIdx + 1, n - 1)].x;
+                charFacingLeft = nextX < charX;
+                if (segIdx >= n - 1) {
+                    updateSprite('jump');
+                    setTimeout(() => arrivePopup.classList.add('show'), 400);
+                    let arrivalLastTs = null;
+                    function loopArrival(ts) {
+                        if (!arrivalLastTs) arrivalLastTs = ts;
+                        const dt = Math.min(ts - arrivalLastTs, 80);
+                        arrivalLastTs = ts;
+                        tickSprite(dt);
+                        drawFrame(charX, charY, passedIdx);
+                        drawChar(charX, charY);
+                        rafId = requestAnimationFrame(loopArrival);
+                    }
+                    rafId = requestAnimationFrame(loopArrival);
+                    return;
+                }
+            } else {
+                charX = sA.x + (sB.x - sA.x) * segT;
+                charY = sA.y + (sB.y - sA.y) * segT;
+                charFacingLeft = sB.x < sA.x;
+            }
+
+            drawFrame(charX, charY, passedIdx);
+            drawChar(charX, charY);
+            rafId = requestAnimationFrame(animate);
+        }
+
+        // ── 실행 ────────────────────────────────────────────────
+        function showError(msg) {
+            const el = document.getElementById('error-msg');
+            el.textContent = msg; el.style.display = 'block';
+        }
+
+        function startRoute(routeData) {
+            route = routeData;
+            resize();
+
+            document.getElementById('b-from').textContent = route.from_name;
+            document.getElementById('b-to').textContent   = route.to_name;
+            const min = Math.floor(route.walkSec / 60), sec = route.walkSec % 60;
+            document.getElementById('b-time').textContent =
+                min > 0 ? `${min}분 ${sec}초` : `${sec}초`;
+            setTimeout(() => document.getElementById('route-badge').classList.add('show'), 300);
+
+            charX = route.steps[0].x; charY = route.steps[0].y;
+            passedIdx = 0; segIdx = 0; segT = 0; lastTs = null;
+            charFacingLeft = false;
+
+            updateSprite('think');
+            let thinkLastTs = null;
+            function loopThink(ts) {
+                if (!thinkLastTs) thinkLastTs = ts;
+                const dt = Math.min(ts - thinkLastTs, 80);
+                thinkLastTs = ts;
+                tickSprite(dt);
+                drawFrame(charX, charY, 0);
+                drawChar(charX, charY);
+                rafId = requestAnimationFrame(loopThink);
+            }
+            rafId = requestAnimationFrame(loopThink);
+
+            setTimeout(() => {
+                cancelAnimationFrame(rafId);
+                updateSprite('walk');
+                rafId = requestAnimationFrame(animate);
+            }, 2000);
+        }
+
+        // ── 배경 이미지 ─────────────────────────────────────────
+        const IMG_DATA_X = 0;
+        const IMG_DATA_Y = 0;
+        const IMG_DATA_W = 1200;
+        const IMG_DATA_H = 900;
+
+        const bgImg = new Image();
+        let bgLoaded = false;
+        bgImg.onload = () => { bgLoaded = true; if (route) drawFrame(charX, charY, passedIdx); };
+        bgImg.src = `/map/bg.png?v=${Date.now()}`;
+
+        // ── 진입점 ──────────────────────────────────────────────
+        const p = new URLSearchParams(location.search);
+        const fromId = parseInt(p.get('from_id'));
+        const toId   = parseInt(p.get('to_id'));
+
+        (async () => {
+            try {
+                if (isNaN(fromId) || isNaN(toId)) {
+                    showError('URL에 ?from_id=숫자&to_id=숫자 를 입력해주세요');
+                    canvas.width = window.innerWidth;
+                    canvas.height = window.innerHeight;
+                    return;
+                }
+                const [routeData] = await Promise.all([
+                    fetchRoute(fromId, toId),
+                    new Promise(resolve => loadSprites(resolve)),
+                ]);
+                startRoute(routeData);
+            } catch (e) {
+                showError(e.message || '경로를 불러올 수 없습니다.');
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+            }
+        })();
+    </script>
+</body>
+</html>

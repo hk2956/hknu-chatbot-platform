@@ -1,0 +1,57 @@
+@startuml
+!pragma layout smetana
+title HKNU Notice RAG - Crawl / Extract / Embed Sequence
+
+skinparam shadowing false
+skinparam defaultFontName Pretendard
+
+actor Admin
+participant "Admin API" as AdminApi
+participant "Crawler Orchestrator" as Orch
+participant "HKNUCrawler" as Crawler
+participant "HKNU Site" as HKNU
+participant "Local Storage" as FS
+participant "Parser" as Parser
+participant "Chunker" as Chunker
+participant "Artifact Generator" as Artifact
+participant "Embedding Service" as EmbedSvc
+participant "llama.cpp Embedding" as Emb
+database "PostgreSQL/pgvector" as DB
+
+Admin -> AdminApi : POST /admin/crawl
+AdminApi -> Orch : run_crawl()
+Orch -> Crawler : crawl boards
+Crawler -> HKNU : list/detail pages
+HKNU --> Crawler : notices + attachment links
+Orch -> DB : upsert notices
+Orch -> Chunker : chunks_from_notice()
+Orch -> DB : replace notice chunks
+Orch -> FS : download attachments
+Orch -> DB : upsert/update attachments
+
+Admin -> AdminApi : POST /admin/extract/{file_type}?force=false
+AdminApi -> Orch : run_extract_type()
+Orch -> DB : select pending attachments
+loop each attachment
+  Orch -> Parser : parse(storage_path)
+  Parser --> Orch : ParsedElement[]
+  Orch -> DB : replace document_elements
+  Orch -> Chunker : chunks_from_elements()
+  Orch -> DB : replace notice_chunks
+  Orch -> Artifact : build_artifacts()
+  Artifact -> FS : preview.html / content.txt
+  Artifact -> DB : attachment_artifacts metadata
+  Orch -> DB : update parse/chunk status
+end
+
+Admin -> AdminApi : POST /admin/embed/{file_type}
+AdminApi -> Orch : run_embed_type()
+Orch -> DB : reset failed -> pending
+Orch -> EmbedSvc : embed_pending_chunks()
+loop pending chunks
+  EmbedSvc -> Emb : POST /embeddings
+  Emb --> EmbedSvc : vector
+  EmbedSvc -> DB : save vector + done
+end
+
+@enduml

@@ -1,0 +1,43 @@
+@startuml
+!pragma layout smetana
+title HKNU Notice RAG - System Context
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Pretendard
+
+actor "관리자" as Admin
+actor "프론트엔드/백엔드" as Client
+cloud "한경국립대학교\n공지 사이트" as HKNU
+database "PostgreSQL + pgvector" as DB
+queue "llama.cpp\nEmbedding Server\n(OpenAI compatible)" as Emb
+folder "Local / Docker Volume\n/app/data" as FS
+
+rectangle "HKNU Notice RAG Server\nFastAPI" as Rag {
+  component "Admin API/UI" as AdminApi
+  component "Notice API" as NoticeApi
+  component "Search API" as SearchApi
+  component "File/View API" as FileApi
+  component "Crawler Orchestrator" as Orch
+  component "Parsers + Artifacts" as Parse
+  component "Hybrid Search" as Hybrid
+}
+
+Admin --> AdminApi : /admin/ui\ncrawl/extract/embed/artifacts
+Client --> NoticeApi : /notices, /bundle
+Client --> SearchApi : /search
+Client --> FileApi : /files, /view, /artifacts
+
+Orch --> HKNU : crawl list/detail\nattachment download
+Orch --> Parse : parse files\nbuild preview
+Orch --> DB : notices/elements/chunks/status
+Orch --> FS : attachments/artifacts
+Parse --> FS : read/write files
+SearchApi --> Hybrid
+Hybrid --> DB : keyword/vector/title search
+Hybrid --> Emb : query embedding
+Orch --> Emb : chunk embedding
+FileApi --> DB : artifact metadata
+FileApi --> FS : original/preview files
+
+@enduml

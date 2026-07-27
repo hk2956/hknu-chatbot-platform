@@ -1,0 +1,32 @@
+@startuml
+!pragma layout smetana
+title HKNU Notice RAG - Search Sequence
+
+skinparam shadowing false
+skinparam defaultFontName Pretendard
+
+actor Client
+participant "Search API\nPOST /search" as Api
+participant "Hybrid Search" as Hybrid
+participant "Embedding Service" as EmbedSvc
+participant "llama.cpp Embedding" as Emb
+participant "Vector Search" as Vector
+participant "Keyword Search" as Keyword
+database "PostgreSQL/pgvector" as DB
+
+Client -> Api : query, k
+Api -> Hybrid : search(query, k)
+Hybrid -> EmbedSvc : embed_text(query)
+EmbedSvc -> Emb : POST /embeddings
+Emb --> EmbedSvc : query vector
+Hybrid -> Vector : vector_search(vector)
+Vector -> DB : pgvector cosine search
+DB --> Vector : vector rows
+Hybrid -> Keyword : keyword_search(query)
+Keyword -> DB : tsvector/trigram/title/filename
+DB --> Keyword : keyword rows
+Hybrid -> Hybrid : merge weighted results\nfreshness boost\nfile boost
+Hybrid --> Api : hits + context
+Api --> Client : SearchResponse
+
+@enduml

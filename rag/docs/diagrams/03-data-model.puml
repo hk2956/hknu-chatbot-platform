@@ -1,0 +1,114 @@
+@startuml
+!pragma layout smetana
+title HKNU Notice RAG - Data Model
+
+skinparam linetype ortho
+skinparam shadowing false
+skinparam defaultFontName Pretendard
+
+entity "notices" as notices {
+  * article_id : text <<PK>>
+  --
+  board_id : text
+  board_label : text
+  title : text
+  content : text
+  department : text
+  author : text
+  published_at : timestamp
+  article_url : text <<unique>>
+  source_url : text
+  crawl_status : text
+  html_chunk_status : text
+  embedding_status : text
+  created_at : timestamp
+  updated_at : timestamp
+}
+
+entity "notice_attachments" as attachments {
+  * attachment_id : text <<PK>>
+  --
+  article_id : text <<FK>>
+  filename : text
+  original_url : text
+  storage_path : text
+  content_type : text
+  file_ext : text
+  file_size : bigint
+  file_hash : text
+  parser : text
+  download_status : text
+  parse_status : text
+  chunk_status : text
+  embedding_status : text
+  error_message : text
+}
+
+entity "document_elements" as elements {
+  * element_id : text <<PK>>
+  --
+  article_id : text <<FK>>
+  attachment_id : text <<FK nullable>>
+  source_type : text
+  element_type : text
+  page_number : int
+  sheet_name : text
+  bbox : jsonb
+  section_title : text
+  text : text
+  raw : jsonb
+  sort_order : int
+}
+
+entity "notice_chunks" as chunks {
+  * chunk_id : text <<PK>>
+  --
+  article_id : text <<FK>>
+  attachment_id : text <<FK nullable>>
+  source_type : text
+  chunk_type : text
+  title : text
+  filename : text
+  section_title : text
+  page_number : int
+  bbox : jsonb
+  content : text
+  content_tsv : tsvector
+  metadata : jsonb
+  embedding : vector(dim)
+  embedding_model : text
+  embedding_status : text
+}
+
+entity "attachment_artifacts" as artifacts {
+  * artifact_id : text <<PK>>
+  --
+  attachment_id : text <<FK>>
+  artifact_type : text
+  storage_path : text
+  content : text nullable
+  metadata : jsonb
+}
+
+notices ||--o{ attachments : has
+notices ||--o{ elements : has
+notices ||--o{ chunks : has
+attachments ||--o{ elements : parsed_into
+attachments ||--o{ chunks : chunked_into
+attachments ||--o{ artifacts : preview/text
+
+note right of chunks
+embedding_status:
+pending / done / failed
+
+content_tsv: keyword search
+embedding: pgvector HNSW
+end note
+
+note right of artifacts
+HTML preview is stored on disk
+and may have DB content = NULL.
+Text artifact can be stored in DB.
+end note
+
+@enduml

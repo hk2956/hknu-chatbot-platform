@@ -1,0 +1,40 @@
+@startuml
+!pragma layout smetana
+title HKNU Notice RAG - Notice Bundle / Preview Flow
+
+skinparam shadowing false
+skinparam defaultFontName Pretendard
+
+actor "Admin UI / Frontend" as Client
+participant "Notice API" as NoticeApi
+participant "File API" as FileApi
+database "PostgreSQL" as DB
+participant "data/attachments" as AttachFS
+participant "data/artifacts" as ArtifactFS
+
+Client -> NoticeApi : GET /notices/{article_id}/bundle
+NoticeApi -> DB : notice + attachments + artifact metadata
+NoticeApi --> Client : notice, attachments, tabs
+
+alt tab = notice
+  Client -> Client : open original article_url
+  Client -> Client : show content_text as auxiliary RAG text
+else tab = attachment
+  Client -> FileApi : iframe /view/{article_id}/{filename}
+  alt pdf
+    FileApi --> Client : iframe wrapping /files PDF inline
+    Client -> FileApi : GET /files/{article_id}/{filename}
+    FileApi -> AttachFS : original file
+    FileApi --> Client : FileResponse inline
+  else image
+    FileApi --> Client : HTML img wrapper
+  else converted document
+    FileApi -> DB : artifact storage_path
+    FileApi -> ArtifactFS : preview.html
+    FileApi --> Client : HTMLResponse
+  else no preview
+    FileApi --> Client : no-preview 안내 HTML
+  end
+end
+
+@enduml

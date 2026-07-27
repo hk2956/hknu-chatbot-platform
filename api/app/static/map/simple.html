@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simple Map Route</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #f5f5f5;
+      font-family: sans-serif;
+    }
+
+    #wrap {
+      position: relative;
+      width: 1200px;
+      height: 900px;
+      border: 1px solid #ccc;
+      background: #eee;
+    }
+
+    canvas {
+      width: 1200px;
+      height: 900px;
+      display: block;
+    }
+
+    #error {
+      position: absolute;
+      left: 20px;
+      top: 20px;
+      color: red;
+      background: white;
+      padding: 8px 12px;
+      border-radius: 6px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <canvas id="map" width="1200" height="900"></canvas>
+    <div id="error"></div>
+  </div>
+
+  <script>
+    const MAP_WIDTH = 1200;
+    const MAP_HEIGHT = 900;
+
+    const canvas = document.getElementById("map");
+    const ctx = canvas.getContext("2d");
+    const errorBox = document.getElementById("error");
+
+    const bg = new Image();
+    bg.src = "/map/bg.png";
+
+    function showError(message) {
+      errorBox.textContent = message;
+      errorBox.style.display = "block";
+    }
+
+    function getParams() {
+      const params = new URLSearchParams(location.search);
+      return {
+        fromId: Number(params.get("from_id")),
+        toId: Number(params.get("to_id")),
+      };
+    }
+
+    async function fetchRoute(fromId, toId) {
+      const res = await fetch(`/api/map/route?from_id=${fromId}&to_id=${toId}`);
+
+      if (!res.ok) {
+        throw new Error("경로를 불러오지 못했습니다.");
+      }
+
+      return await res.json();
+    }
+
+    function drawBackground() {
+      ctx.clearRect(0, 0, MAP_WIDTH, MAP_HEIGHT);
+
+      if (bg.complete && bg.naturalWidth > 0) {
+        ctx.drawImage(bg, 0, 0, MAP_WIDTH, MAP_HEIGHT);
+      } else {
+        ctx.fillStyle = "#f7f2d8";
+        ctx.fillRect(0, 0, MAP_WIDTH, MAP_HEIGHT);
+      }
+    }
+
+    function drawRoute(route) {
+      const steps = route.steps;
+
+      if (!steps || steps.length < 2) {
+        showError("표시할 경로가 없습니다.");
+        return;
+      }
+
+      drawBackground();
+
+      // 경로 선
+      ctx.beginPath();
+      steps.forEach((step, index) => {
+        if (index === 0) {
+          ctx.moveTo(step.x, step.y);
+        } else {
+          ctx.lineTo(step.x, step.y);
+        }
+      });
+
+      ctx.strokeStyle = "#00a79e";
+      ctx.lineWidth = 5;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.stroke();
+
+      // 중간 점
+      for (const step of steps) {
+        ctx.beginPath();
+        ctx.arc(step.x, step.y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = "#0c3274";
+        ctx.fill();
+      }
+
+      const start = steps[0];
+      const end = steps[steps.length - 1];
+
+      drawPoint(start.x, start.y, "출발", "#0c3274");
+      drawPoint(end.x, end.y, "도착", "#e63946");
+
+      drawTitle(route);
+    }
+
+    function drawPoint(x, y, label, color) {
+      ctx.beginPath();
+      ctx.arc(x, y, 10, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+
+      ctx.font = "bold 16px sans-serif";
+      ctx.fillStyle = "#111";
+      ctx.fillText(label, x + 14, y - 14);
+    }
+
+    function drawTitle(route) {
+      const text = `${route.from_name} → ${route.to_name}`;
+
+      ctx.font = "bold 22px sans-serif";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+      ctx.fillRect(20, 20, ctx.measureText(text).width + 30, 44);
+
+      ctx.fillStyle = "#111";
+      ctx.fillText(text, 35, 50);
+    }
+
+    async function main() {
+      const { fromId, toId } = getParams();
+
+      if (!fromId || !toId) {
+        showError("URL에 ?from_id=5&to_id=20 형식으로 입력하세요.");
+        drawBackground();
+        return;
+      }
+
+      try {
+        const route = await fetchRoute(fromId, toId);
+        drawRoute(route);
+      } catch (err) {
+        console.error(err);
+        showError(err.message);
+        drawBackground();
+      }
+    }
+
+    bg.onload = main;
+    bg.onerror = main;
+  </script>
+</body>
+</html>

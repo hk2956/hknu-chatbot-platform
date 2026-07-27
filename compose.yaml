@@ -1,0 +1,123 @@
+name: ${COMPOSE_PROJECT_NAME:-hknu-chatbot}
+
+services:
+  api-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${API_DB_NAME:-hknu_ai_chatbot}
+      POSTGRES_USER: ${API_DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${API_DB_PASSWORD:-password}
+    volumes:
+      - api-db-data:/var/lib/postgresql/data
+      - ./database/api-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${API_DB_USER:-postgres} -d ${API_DB_NAME:-hknu_ai_chatbot}",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rag-db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${RAG_DB_NAME:-hknu_notice}
+      POSTGRES_USER: ${RAG_DB_USER:-hknu}
+      POSTGRES_PASSWORD: ${RAG_DB_PASSWORD:-hknu1234}
+    volumes:
+      - rag-db-data:/var/lib/postgresql/data
+      - ./database/rag-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${RAG_DB_USER:-hknu} -d ${RAG_DB_NAME:-hknu_notice}",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  rag:
+    build:
+      context: ./rag
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      rag-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${RAG_DB_USER:-hknu}:${RAG_DB_PASSWORD:-hknu1234}@rag-db:5432/${RAG_DB_NAME:-hknu_notice}
+      RAG_DATA_DIR: /app/data
+      RAG_HOST: 0.0.0.0
+      RAG_PORT: 8100
+      EMBEDDING_URL: ${EMBEDDING_URL:-http://host.docker.internal:8081/v1}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-gemma-embedding-model}
+      EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-768}
+      LEGACY_CHROMA_ENABLED: "false"
+      CRAWL_DAYS: ${CRAWL_DAYS:-30}
+      CRAWL_PAGES: ${CRAWL_PAGES:-3}
+      CRAWL_PAGE_SIZE: ${CRAWL_PAGE_SIZE:-10}
+      CRAWL_TIMEOUT: ${CRAWL_TIMEOUT:-30}
+    ports:
+      - "${RAG_PORT:-8100}:8100"
+    volumes:
+      - rag-data:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8100/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api-db:
+        condition: service_healthy
+      rag:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${API_DB_USER:-postgres}:${API_DB_PASSWORD:-password}@api-db:5432/${API_DB_NAME:-hknu_ai_chatbot}
+      SECRET_KEY: ${SECRET_KEY:-local-development-key-change-in-production}
+      ACCESS_TOKEN_EXPIRE_HOURS: ${ACCESS_TOKEN_EXPIRE_HOURS:-24}
+      APP_ENV: ${APP_ENV:-local}
+      CHAT_WINDOW_SIZE: ${CHAT_WINDOW_SIZE:-3}
+      TOOL_WINDOW_SIZE: ${TOOL_WINDOW_SIZE:-1}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-ollama}
+      USE_OPENROUTER: ${USE_OPENROUTER:-false}
+      MODEL_NAME: ${LLM_MODEL:-gemma4:26b}
+      PROXY_SERVER_URL: ${LLM_URL:-http://host.docker.internal:8080/v1}
+      MODEL_ENABLE_THINKING: ${MODEL_ENABLE_THINKING:-false}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPEN_ROUTER_API_KEY: ${OPEN_ROUTER_API_KEY:-}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+      OPENROUTER_SITE_URL: ${OPENROUTER_SITE_URL:-}
+      OPENROUTER_APP_NAME: ${OPENROUTER_APP_NAME:-HKNU AI Chatbot}
+      RAG_URL: http://rag:8100
+      RAG_TIMEOUT: ${RAG_TIMEOUT:-10.0}
+      NOTICE_RAG_LLM_TIMEOUT: ${NOTICE_RAG_LLM_TIMEOUT:-5.0}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+volumes:
+  api-db-data:
+  rag-db-data:
+  rag-data:

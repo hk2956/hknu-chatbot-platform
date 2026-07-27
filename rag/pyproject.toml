@@ -1,0 +1,26 @@
+[project]
+name = "hknu-notice-rag"
+version = "0.1.0"
+description = "HKNU notice RAG server backed by PostgreSQL pgvector"
+readme = "codex_rag_redesign_pgvector_opendataloader.md"
+requires-python = ">=3.12"
+dependencies = [
+    "asyncpg>=0.31.0",
+    "beautifulsoup4>=4.14.0",
+    "fastapi>=0.134.0",
+    "httpx>=0.28.1",
+    "openpyxl>=3.1.5",
+    "pydantic>=2.12.0",
+    "pydantic-settings>=2.11.0",
+    "pyhwp>=0.1b15",
+    "pypdf>=6.4.0",
+    "python-docx>=1.2.0",
+    "python-dotenv>=1.2.1",
+    "python-pptx>=1.0.2",
+    "six>=1.17.0",
+    "uvicorn>=0.41.0",
+    "xlrd>=2.0.2",
+]
+
+[tool.uv]
+package = false

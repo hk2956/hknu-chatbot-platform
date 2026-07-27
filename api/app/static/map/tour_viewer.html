@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>한경대 캠퍼스 투어</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+:root {
+  --navy:       #002D6E;
+  --navy-mid:   rgba(0, 45, 110, 0.88);
+  --navy-light: rgba(0, 45, 110, 0.12);
+  --mint:       #009B8A;
+  --mint-glow:  rgba(0, 155, 138, 0.25);
+  --mint-bright:#00C8BE;
+  --white:      #ffffff;
+  --bg:         rgb(230, 240, 255);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); font-family: 'Noto Sans KR', sans-serif; }
+
+canvas {
+  position: fixed; inset: 0; z-index: 1;
+  display: block; width: 100%; height: 100%;
+  cursor: default;
+}
+
+/* 상단 타이틀 */
+#top-bar {
+  position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px;
+  background: rgba(0, 45, 110, 0.9);
+  border: 1px solid rgba(0, 155, 138, 0.3);
+  border-radius: 100px; padding: 8px 22px;
+  font-size: 12px; font-weight: 700;
+  color: var(--white);
+  pointer-events: none; z-index: 10;
+  backdrop-filter: blur(8px);
+  opacity: 0; transition: opacity .5s;
+  white-space: nowrap;
+  letter-spacing: 0.06em;
+  box-shadow: 0 2px 16px rgba(0,0,0,0.25);
+}
+#top-bar.show { opacity: 1; }
+#top-bar .dot {
+  width: 7px; height: 7px;
+  background: var(--mint-bright);
+  border-radius: 50%;
+  box-shadow: 0 0 8px var(--mint-bright);
+  animation: pulse 2s ease-in-out infinite;
+  flex-shrink: 0;
+}
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.75); }
+}
+
+/* 학교 로고 영역 */
+#top-bar .badge {
+  background: var(--mint);
+  color: white;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 4px;
+  letter-spacing: 0.04em;
+}
+
+/* 건물 정보 플로팅 카드 */
+#building-info {
+  position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%) translateY(calc(100% + 20px));
+  background: var(--navy-mid);
+  border: 1px solid rgba(0, 155, 138, 0.4);
+  border-radius: 100px;
+  padding: 8px 16px 8px 8px;
+  z-index: 10;
+  transition: transform 0.3s cubic-bezier(0.25, 1, 0.5, 1), opacity 0.3s;
+  display: flex; align-items: center; gap: 10px;
+  backdrop-filter: blur(16px);
+  box-shadow: 0 6px 28px rgba(0,0,0,0.3);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+#building-info.show {
+  transform: translateX(-50%) translateY(0);
+  opacity: 1;
+}
+#building-info .info-icon {
+  width: 32px; height: 32px; flex-shrink: 0;
+  background: var(--mint);
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 900; color: white;
+}
+#building-info .info-text { display: flex; align-items: center; gap: 8px; }
+#building-info .info-name {
+  font-size: 13px; font-weight: 700; color: white;
+  letter-spacing: 0.02em;
+}
+#building-info .info-sub { display: none; }
+#building-info .info-action {
+  font-size: 10px;
+  background: rgba(0,155,138,0.25);
+  border: 1px solid rgba(0,200,190,0.4);
+  color: var(--mint-bright);
+  padding: 3px 10px;
+  border-radius: 100px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+/* 줌 힌트 */
+#zoom-hint {
+  position: fixed; bottom: 16px; right: 16px;
+  font-size: 12px; font-weight: 700; color: rgba(0,45,110,0.75);
+  pointer-events: none; z-index: 10;
+  letter-spacing: 0.03em;
+  text-shadow: 0 1px 3px rgba(255,255,255,0.8);
+}
+
+/* 에러 */
+#error-msg {
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
+  color: #e05a4a; font-size: 14px; display: none; z-index: 20;
+  background: rgba(255,255,255,0.9); padding: 16px 24px; border-radius: 12px;
+}
+
+/* 선택 피드백 토스트 */
+#feedback {
+  position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%) translateY(6px);
+  background: var(--navy-mid);
+  border: 1px solid var(--mint);
+  border-radius: 100px; padding: 8px 20px;
+  font-size: 12px; font-weight: 600; color: var(--mint-bright);
+  pointer-events: none; z-index: 20; backdrop-filter: blur(12px);
+  opacity: 0; transition: opacity .25s, transform .25s;
+  white-space: nowrap;
+}
+#feedback.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+<div id="top-bar"><span class="dot"></span><span class="badge">HKNU</span>한경국립대학교 캠퍼스 지도</div>
+<div id="building-info">
+  <div class="info-icon" id="info-num">-</div>
+  <div class="info-text">
+    <div class="info-name" id="info-name">건물명</div>
+    <div class="info-sub" id="info-sub">건물을 선택하면 상세 정보를 확인할 수 있습니다</div>
+  </div>
+  <div class="info-action">선택됨</div>
+</div>
+<div id="zoom-hint">스크롤로 확대 · 드래그로 이동 · 더블클릭으로 초기화</div>
+<div id="feedback"></div>
+<div id="error-msg"></div>
+
+<script>
+let buildings = [], waypoints = [], edges = [];
+let selectedId = null;
+let hoveredId  = null;
+let nodeMap = {};
+
+const MAP_W = 1200, MAP_H = 900;
+let vpScale = 1, vpOffX = 0, vpOffY = 0;
+let buildingScreenPos = [];
+
+// 줌 & 드래그
+let userZoom = 1.0;
+let panX = 0, panY = 0;
+const ZOOM_MIN = 0.8, ZOOM_MAX = 4.0;
+
+// 애니메이션
+let ripples = []; // [{x, y, startTime}]
+let animFrameId = null;
+
+function startAnimation() {
+  if (animFrameId) return;
+  function loop() {
+    const now = Date.now();
+    ripples = ripples.filter(r => now - r.startTime < 900);
+    draw();
+    if (ripples.length > 0 || selectedId !== null) {
+      animFrameId = requestAnimationFrame(loop);
+    } else {
+      animFrameId = null;
+    }
+  }
+  animFrameId = requestAnimationFrame(loop);
+}
+
+function stopAnimation() {
+  if (animFrameId) { cancelAnimationFrame(animFrameId); animFrameId = null; }
+}
+
+let TOKEN = '';
+window.addEventListener('message', e => {
+  if (e.data?.type === 'SET_TOKEN' && e.data?.token) TOKEN = e.data.token;
+});
+window.addEventListener('message', e => {
+  if (e.data?.type === 'SELECT_BUILDING' && e.data?.building_id != null) {
+    selectBuilding(e.data.building_id, false);
+  }
+});
+
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+
+function buildViewport() {
+  vpScale = Math.min(canvas.width / MAP_W, canvas.height / MAP_H);
+  vpOffX  = (canvas.width  - MAP_W * vpScale) / 2;
+  vpOffY  = (canvas.height - MAP_H * vpScale) / 2;
+}
+function toScreen(x, y) {
+  const cx = canvas.width / 2, cy = canvas.height / 2;
+  const bx = x * vpScale + vpOffX, by = y * vpScale + vpOffY;
+  return [(bx - cx) * userZoom + cx + panX, (by - cy) * userZoom + cy + panY];
+}
+
+function resize() {
+  canvas.width  = window.innerWidth;
+  canvas.height = window.innerHeight;
+  buildViewport();
+  draw();
+}
+window.addEventListener('resize', resize);
+
+/* ─────────── 드로우 ─────────── */
+function draw() {
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  buildingScreenPos = [];
+
+  // 배경 지도 (네이비 톤 필터)
+  if (bgLoaded) {
+    const [bx, by] = toScreen(0, 0);
+    ctx.globalAlpha = 0.96;
+    ctx.drawImage(bgImg, bx, by, 1200 * vpScale * userZoom, 900 * vpScale * userZoom);
+    ctx.globalAlpha = 1.0;
+  }
+
+  // 엣지 (경로선)
+  edges.forEach(e => {
+    const a = nodeMap[e.from_id], b = nodeMap[e.to_id];
+    if (!a || !b) return;
+    const [ax, ay] = toScreen(a.x, a.y), [bx2, by2] = toScreen(b.x, b.y);
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx2, by2);
+    ctx.strokeStyle = 'rgba(0, 45, 110, 0.07)';
+    ctx.lineWidth = 1; ctx.setLineDash([3, 7]);
+    ctx.stroke(); ctx.setLineDash([]);
+  });
+
+  // 경유점
+  waypoints.forEach(n => {
+    const [sx, sy] = toScreen(n.x, n.y);
+    ctx.beginPath(); ctx.arc(sx, sy, 2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0, 155, 138, 0.18)'; ctx.fill();
+  });
+
+  // 건물 마커
+  buildings.forEach(b => {
+    const [sx, sy] = toScreen(b.x, b.y);
+    const isSel  = b.id === selectedId;
+    const isHov  = b.id === hoveredId && !isSel;
+    const r = isSel ? 13 : isHov ? 10 : 8;
+
+    // 선택됨 — 펄스 글로우
+    if (isSel) {
+      const t = (Date.now() % 1600) / 1600;
+      const pulse = Math.sin(t * Math.PI * 2) * 0.5 + 0.5;
+      ctx.beginPath(); ctx.arc(sx, sy, r + 13 + pulse * 5, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(0, 155, 138, ${0.07 + pulse * 0.08})`; ctx.fill();
+      ctx.beginPath(); ctx.arc(sx, sy, r + 6 + pulse * 2, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(0, 155, 138, ${0.14 + pulse * 0.1})`; ctx.fill();
+    }
+
+    // 호버 — 소프트 하이라이트
+    if (isHov) {
+      ctx.beginPath(); ctx.arc(sx, sy, r + 5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0, 45, 110, 0.08)'; ctx.fill();
+    }
+
+    // 마커 원
+    ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    if (isSel) {
+      ctx.fillStyle = '#009B8A';
+    } else if (isHov) {
+      ctx.fillStyle = 'rgba(255,255,255,0.97)';
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    }
+    ctx.fill();
+
+    // 마커 테두리
+    ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = isSel ? '#00C8BE' : isHov ? '#002D6E' : 'rgba(0, 45, 110, 0.45)';
+    ctx.lineWidth   = isSel ? 2.5 : 1.5;
+    ctx.stroke();
+
+
+    // 건물 이름 라벨
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = `${isSel ? '700' : '500'} ${isSel ? 11.5 : 10.5}px Noto Sans KR,sans-serif`;
+    const tw  = ctx.measureText(b.name).width;
+    const lw  = tw + 10, lh = 16, lx = sx - lw / 2, ly = sy - r - 22;
+    const rad = 5;
+
+    // 라벨 배경
+    ctx.beginPath();
+    ctx.moveTo(lx + rad, ly);
+    ctx.lineTo(lx + lw - rad, ly);
+    ctx.quadraticCurveTo(lx + lw, ly, lx + lw, ly + rad);
+    ctx.lineTo(lx + lw, ly + lh - rad);
+    ctx.quadraticCurveTo(lx + lw, ly + lh, lx + lw - rad, ly + lh);
+    ctx.lineTo(lx + rad, ly + lh);
+    ctx.quadraticCurveTo(lx, ly + lh, lx, ly + lh - rad);
+    ctx.lineTo(lx, ly + rad);
+    ctx.quadraticCurveTo(lx, ly, lx + rad, ly);
+    ctx.closePath();
+
+    if (isSel) {
+      ctx.fillStyle = '#009B8A';
+    } else if (isHov) {
+      ctx.fillStyle = 'rgba(0, 45, 110, 0.85)';
+    } else {
+      ctx.fillStyle = 'rgba(0, 45, 110, 0.72)';
+    }
+    ctx.fill();
+
+    if (isSel) {
+      ctx.strokeStyle = 'rgba(0,200,190,0.5)'; ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // 라벨 텍스트
+    ctx.fillStyle = 'white';
+    ctx.textAlign = 'center';
+    ctx.fillText(b.name, sx, ly + lh - 3);
+
+    buildingScreenPos.push({ id: b.id, name: b.name, sx, sy, r: r + 10 });
+  });
+
+  // 리플 (클릭 파동)
+  const now = Date.now();
+  ripples.forEach(rip => {
+    const progress = (now - rip.startTime) / 900;
+    if (progress >= 1) return;
+    [0, 0.3, 0.6].forEach(offset => {
+      const p = Math.max(0, Math.min(1, (progress - offset) / 0.7));
+      if (p <= 0) return;
+      const radius = 14 + p * 38;
+      const alpha  = (1 - p) * 0.55;
+      ctx.beginPath(); ctx.arc(rip.x, rip.y, radius, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(0, 200, 190, ${alpha})`;
+      ctx.lineWidth = 2.5 - p * 1.5;
+      ctx.stroke();
+    });
+  });
+}
+
+/* ─────────── 이벤트 ─────────── */
+let isDragging = false;
+let dragStartX = 0, dragStartY = 0, dragPanX = 0, dragPanY = 0;
+let didDrag = false;
+
+canvas.addEventListener('mousedown', e => {
+  isDragging = true;
+  didDrag = false;
+  dragStartX = e.clientX; dragStartY = e.clientY;
+  dragPanX = panX; dragPanY = panY;
+  canvas.style.cursor = 'grabbing';
+});
+
+canvas.addEventListener('mousemove', e => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+
+  if (isDragging) {
+    const dx = e.clientX - dragStartX, dy = e.clientY - dragStartY;
+    if (Math.hypot(dx, dy) > 3) didDrag = true;
+    panX = dragPanX + dx;
+    panY = dragPanY + dy;
+    draw();
+    return;
+  }
+
+  let hit = null;
+  for (const b of buildingScreenPos) {
+    if (Math.hypot(mx - b.sx, my - b.sy) <= b.r) { hit = b.id; break; }
+  }
+  if (hit !== hoveredId) {
+    hoveredId = hit;
+    canvas.style.cursor = hit !== null ? 'pointer' : 'default';
+    draw();
+  }
+});
+
+canvas.addEventListener('mouseup', e => {
+  isDragging = false;
+  if (!didDrag) {
+    // 클릭으로 처리
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    for (const b of buildingScreenPos) {
+      if (Math.hypot(mx - b.sx, my - b.sy) <= b.r) {
+        selectBuilding(b.id, true);
+        canvas.style.cursor = 'pointer';
+        return;
+      }
+    }
+  }
+  canvas.style.cursor = hoveredId !== null ? 'pointer' : 'default';
+});
+
+canvas.addEventListener('mouseleave', () => {
+  isDragging = false;
+  hoveredId = null;
+  canvas.style.cursor = 'default';
+  draw();
+});
+
+// 더블클릭 → 줌 리셋
+canvas.addEventListener('dblclick', () => {
+  userZoom = 1.0; panX = 0; panY = 0;
+  draw();
+});
+
+// 마우스 휠 줌
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+  const newZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, userZoom * factor));
+  const cx = canvas.width / 2, cy = canvas.height / 2;
+  panX = mx - cx - (mx - panX - cx) * newZoom / userZoom;
+  panY = my - cy - (my - panY - cy) * newZoom / userZoom;
+  userZoom = newZoom;
+  draw();
+}, { passive: false });
+
+/* ─────────── 건물 선택 ─────────── */
+async function selectBuilding(id, notify = true) {
+  selectedId = id;
+  const b = buildings.find(b => b.id === id);
+  if (!b) return;
+
+  // 클릭 위치에 리플 추가
+  const pos = buildingScreenPos.find(p => p.id === id);
+  if (pos) ripples.push({ x: pos.sx, y: pos.sy, startTime: Date.now() });
+  startAnimation();
+
+  // 하단 정보 패널 업데이트
+  document.getElementById('info-num').textContent  = b.id;
+  document.getElementById('info-name').textContent = b.name;
+  document.getElementById('info-sub').textContent  = b.description || '한경국립대학교 캠퍼스 건물';
+  document.getElementById('building-info').classList.add('show');
+
+  if (notify) {
+    window.parent.postMessage({
+      type: 'BUILDING_SELECTED',
+      building_id: b.id,
+      building_name: b.name
+    }, '*');
+  }
+}
+
+function showFeedback(msg) {
+  const el = document.getElementById('feedback');
+  el.textContent = msg;
+  el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 2000);
+}
+
+/* ─────────── 데이터 로드 ─────────── */
+async function loadAndRender() {
+  try {
+    const res  = await fetch('/api/map/data');
+    const data = await res.json();
+    buildings = data.buildings;
+    waypoints = data.waypoints;
+    edges     = data.edges;
+    nodeMap   = {};
+    [...buildings, ...waypoints].forEach(n => nodeMap[n.id] = n);
+    resize();
+    setTimeout(() => document.getElementById('top-bar').classList.add('show'), 400);
+
+    const highlightId = parseInt(new URLSearchParams(location.search).get('highlight'));
+    if (!isNaN(highlightId)) {
+      selectBuilding(highlightId, false);
+    }
+  } catch (err) {
+    const el = document.getElementById('error-msg');
+    el.textContent = '지도 데이터를 불러올 수 없습니다.';
+    el.style.display = 'block';
+  }
+}
+
+const bgImg = new Image();
+let bgLoaded = false;
+bgImg.onload = () => { bgLoaded = true; draw(); };
+bgImg.src = `/map/bg.png?v=${Date.now()}`;
+
+loadAndRender();
+</script>
+</body>
+</html>
