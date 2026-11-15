@@ -98,3 +98,48 @@ docker compose down
 개별 컴포넌트의 구현 설명은 `api/README.md`, `rag/README.md`를 참고하고,
 이번 안정화 작업 기록은
 `docs/BACKEND_STABILITY_REFACTOR_NOTES.md`에 정리되어 있습니다.
+
+## 전시회 실행 가이드
+
+전시 당일 새 컴퓨터에서 이 프로젝트를 처음 실행할 때 따라야 하는 순서입니다.
+
+### 사전 설치
+
+- Docker Desktop
+- cloudflared (`winget install Cloudflare.cloudflared`)
+
+### 실행 순서
+
+1. 저장소를 클론한 뒤, 미리 준비된 `.env` 파일로 교체합니다 (`OPENROUTER_API_KEY` 포함 — 이 파일은 Git에 올리지 않으므로 담당자에게 직접 전달받아 복사해서 사용합니다).
+2. `docker compose up -d --build`
+3. `docker compose ps`로 `api`, `api-db`, `rag`, `rag-db` 4개 컨테이너가 모두 healthy 상태인지 확인합니다.
+4. 외부에서 접속 가능하도록 터널을 엽니다.
+   ```bash
+   cloudflared tunnel --url http://localhost:8000
+   ```
+5. 출력된 `https://xxxxx.trycloudflare.com` 주소를 프론트엔드 담당자에게 전달하여, 배포된 프론트엔드(Vercel)의 `/api` 프록시 설정(`vercel.json`)을 이 주소로 갱신하도록 합니다.
+
+### 동작 확인
+
+- `https://<터널 주소>/api/notices?limit=1` 요청이 정상적으로 JSON을 반환하는지 확인합니다.
+- 배포된 프론트엔드에서 로그인, 챗봇 대화(스트리밍), 학사일정, 캠퍼스맵, 공지사항 기능이 모두 정상 동작하는지 확인합니다.
+
+## 알려진 이슈
+
+### `/api/chat/stream`이 간헐적으로 400 "There was an error parsing the body"를 반환함
+
+`api/app/domains/chat/router.py`의 `StreamingResponse`에 `Connection: keep-alive` 헤더를 수동으로 지정하면, 같은 커넥션을 재사용하는 후속 요청을 uvicorn의 HTTP 파서가 잘못 처리해 정상적인 요청도 간헐적으로 파싱에 실패합니다. 로컬에서 동일 요청을 연속으로 보내는 테스트로 재현했으며, 해당 헤더를 제거한 뒤에는 연속 호출이 모두 정상 동작했습니다.
+
+```diff
+ return StreamingResponse(
+     stream_chat(user, request),
+-    media_type="text/event-stream"
++    media_type="text/event-stream",
++    headers={
++        "Cache-Control": "no-cache",
++        "X-Accel-Buffering": "no",
++    },
+ )
+```
+
+`Connection` 헤더는 추가하지 않는 것이 핵심입니다 (uvicorn이 자체적으로 관리하는 헤더라 수동 지정 시 충돌합니다).
