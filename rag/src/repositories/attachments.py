@@ -5,6 +5,19 @@ from src.models import Attachment
 
 
 async def upsert_attachment(att: Attachment) -> None:
+    # A notice edited on the site can re-upload a file under the same name with a
+    # new download URL (hence a new attachment_id). Drop the stale row so the
+    # UNIQUE (article_id, filename) constraint does not abort the whole crawl;
+    # its artifacts/chunks cascade away and the new file is re-processed.
+    await execute(
+        """
+        DELETE FROM notice_attachments
+        WHERE article_id = $1 AND filename = $2 AND attachment_id <> $3
+        """,
+        att.article_id,
+        att.filename,
+        att.attachment_id,
+    )
     await execute(
         """
         INSERT INTO notice_attachments (

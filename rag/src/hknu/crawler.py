@@ -38,6 +38,7 @@ class HKNUCrawler:
         max_pages = max_pages or settings.crawl_pages
         cutoff = datetime.now() - timedelta(days=days or settings.crawl_days)
         notices: list[CrawledNotice] = []
+        seen_urls: set[str] = set()
         async with httpx.AsyncClient(
             follow_redirects=True,
             timeout=settings.crawl_timeout,
@@ -45,9 +46,15 @@ class HKNUCrawler:
         ) as client:
             for page in range(max_pages):
                 list_html = await self._fetch_list(client, page)
-                summaries = self._parse_list(list_html)
+                # Pinned notices repeat on every page; judge each page only by
+                # rows not seen yet. No new rows means we ran past the last page.
+                summaries = [
+                    item for item in self._parse_list(list_html)
+                    if item.article_url not in seen_urls
+                ]
                 if not summaries:
                     break
+                seen_urls.update(item.article_url for item in summaries)
                 # Pinned notices can be years old while the same page still has
                 # recent regular notices. Only stop after an entire dated page
                 # is older than the requested range.
@@ -81,8 +88,8 @@ class HKNUCrawler:
 
     async def _fetch_list(self, client: httpx.AsyncClient, page: int) -> str:
         params = {
-            "article.offset": page * settings.crawl_page_size,
-            "articleLimit": settings.crawl_page_size,
+            # The HKNU board ignores article.offset; only the 1-based "page" param paginates.
+            "page": page + 1,
         }
         return await self._get_text(client, self.board.url, params=params)
 

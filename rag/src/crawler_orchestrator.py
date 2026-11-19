@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,8 @@ from src.repositories import chunks as chunk_repo
 from src.repositories import elements as element_repo
 from src.repositories import notices as notice_repo
 from src.storage.local_storage import download_attachment
+
+logger = logging.getLogger(__name__)
 
 
 FILE_TYPE_GROUPS = {
@@ -52,9 +55,7 @@ async def run_crawl() -> dict[str, Any]:
 async def _run_crawl(ctx: JobContext) -> dict[str, Any]:
     try:
         await init_db()
-        crawled = 0
-        attachments = 0
-        downloaded = 0
+        counters = {"crawled": 0, "attachments": 0, "downloaded": 0, "failed": 0}
         await ctx.progress(total=len(BOARDS), message="crawling boards", force=True)
         for board in BOARDS:
             await ctx.checkpoint()
@@ -62,47 +63,62 @@ async def _run_crawl(ctx: JobContext) -> dict[str, Any]:
             items = await HKNUCrawler(board).crawl()
             for item in items:
                 await ctx.checkpoint()
-                await notice_repo.upsert_notice(item.notice)
-                chunks = chunks_from_notice(
-                    item.notice.article_id,
-                    item.notice.title,
-                    item.notice.content,
-                )
-                await chunk_repo.replace_chunks(item.notice.article_id, None, chunks)
-                await notice_repo.mark_html_chunked(item.notice.article_id)
-                crawled += 1
-                for attachment in item.attachments:
-                    await attachment_repo.upsert_attachment(attachment)
-                    attachments += 1
-                    if not attachment.original_url:
-                        continue
-                    try:
-                        path, file_size, file_hash = await download_attachment(
-                            attachment.article_id,
-                            attachment.filename,
-                            attachment.original_url,
-                        )
-                        await attachment_repo.update_downloaded(
-                            attachment.attachment_id,
-                            str(path),
-                            file_size,
-                            file_hash,
-                        )
-                        downloaded += 1
-                    except Exception as exc:
-                        await attachment_repo.update_download_failed(
-                            attachment.attachment_id,
-                            str(exc),
-                        )
+                # One malformed notice must not abort a long multi-board crawl.
+                try:
+                    await _store_crawled_item(item, counters)
+                except Exception:
+                    counters["failed"] += 1
+                    logger.exception(
+                        "crawl_item_failed article_id=%s", item.notice.article_id
+                    )
             await ctx.progress(increment=1)
+        crawled = counters["crawled"]
+        attachments = counters["attachments"]
+        downloaded = counters["downloaded"]
         return {
             "ok": True,
             "crawled": crawled,
             "attachments": attachments,
             "downloaded": downloaded,
+            "failed": counters["failed"],
         }
     finally:
         await ctx.progress(message="crawl done")
+
+
+async def _store_crawled_item(item, counters: dict[str, int]) -> None:
+    await notice_repo.upsert_notice(item.notice)
+    chunks = chunks_from_notice(
+        item.notice.article_id,
+        item.notice.title,
+        item.notice.content,
+    )
+    await chunk_repo.replace_chunks(item.notice.article_id, None, chunks)
+    await notice_repo.mark_html_chunked(item.notice.article_id)
+    counters["crawled"] += 1
+    for attachment in item.attachments:
+        await attachment_repo.upsert_attachment(attachment)
+        counters["attachments"] += 1
+        if not attachment.original_url:
+            continue
+        try:
+            path, file_size, file_hash = await download_attachment(
+                attachment.article_id,
+                attachment.filename,
+                attachment.original_url,
+            )
+            await attachment_repo.update_downloaded(
+                attachment.attachment_id,
+                str(path),
+                file_size,
+                file_hash,
+            )
+            counters["downloaded"] += 1
+        except Exception as exc:
+            await attachment_repo.update_download_failed(
+                attachment.attachment_id,
+                str(exc),
+            )
 
 
 async def run_index_only() -> dict[str, Any]:
